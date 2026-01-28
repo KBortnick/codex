@@ -31,7 +31,7 @@ Example (voice listen):
 let call_id = format!("voice-{}", rand::random::<u64>());
 self.pending_voice_input = Some(PendingVoiceInput {
     call_id: call_id.clone(),
-    auto_submit: false,
+    no_compose: false,
 });
 let args = json!({
     "message": "Listening",
@@ -77,5 +77,5 @@ Voice transcript extraction lives in:
 - MCP results are rendered in the history automatically; composer insertion is optional.
 - If the MCP tool returns JSON in `structuredContent`, prefer that over text.
 - Keep message strings short; the tool call itself appears in history output.
-- If you want `/listen` to auto-submit, parse `--submit` from the slash command
-  args and trigger a normal user submission when the transcript arrives.
+- If you want `/listen` to auto-submit without touching the composer, parse
+  `--no-compose` and send the transcript straight as a user message.

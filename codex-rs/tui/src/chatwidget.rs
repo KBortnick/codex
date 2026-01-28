@@ -558,7 +558,7 @@ pub(crate) struct UserMessage {
 #[derive(Clone, Debug)]
 struct PendingVoiceInput {
     call_id: String,
-    auto_submit: bool,
+    no_compose: bool,
 }
 
 impl From<String> for UserMessage {
@@ -1926,12 +1926,12 @@ impl ChatWidget {
             result,
         } = ev;
 
-        let (transcript, auto_submit) = if let Some(pending) = &self.pending_voice_input
+        let (transcript, no_compose) = if let Some(pending) = &self.pending_voice_input
             && pending.call_id == call_id
         {
-            let auto_submit = pending.auto_submit;
+            let no_compose = pending.no_compose;
             self.pending_voice_input = None;
-            (Self::extract_voice_transcript(&result), auto_submit)
+            (Self::extract_voice_transcript(&result), no_compose)
         } else {
             (None, false)
         };
@@ -1960,21 +1960,16 @@ impl ChatWidget {
             self.add_boxed_history(extra);
         }
         if let Some(text) = transcript {
-            let existing = self.bottom_pane.composer_text();
-            let combined = if existing.trim().is_empty() {
-                text
+            if no_compose {
+                self.queue_user_message(UserMessage::from(text.as_str()));
             } else {
-                format!("{existing}\n{text}")
-            };
-            self.apply_external_edit(combined);
-            if auto_submit {
-                let user_message = UserMessage {
-                    text: self.bottom_pane.composer_text(),
-                    text_elements: self.bottom_pane.composer_text_elements(),
-                    local_images: self.bottom_pane.composer_local_images(),
+                let existing = self.bottom_pane.composer_text();
+                let combined = if existing.trim().is_empty() {
+                    text
+                } else {
+                    format!("{existing}\n{text}")
                 };
-                self.set_composer_text(String::new(), Vec::new(), Vec::new());
-                self.queue_user_message(user_message);
+                self.apply_external_edit(combined);
             }
         }
         // Mark that actual work was done (MCP tool call)
@@ -2862,7 +2857,7 @@ impl ChatWidget {
                 });
             }
             SlashCommand::Listen => match Self::parse_listen_args(trimmed) {
-                Ok(auto_submit) => self.start_voice_listen(auto_submit),
+                Ok(no_compose) => self.start_voice_listen(no_compose),
                 Err(message) => {
                     self.add_to_history(history_cell::new_error_event(message));
                     self.request_redraw();
@@ -2877,28 +2872,28 @@ impl ChatWidget {
             return Ok(false);
         }
 
-        let mut auto_submit = false;
+        let mut no_compose = false;
         for token in args.split_whitespace() {
             match token {
-                "submit" | "--submit" | "auto-submit" | "--auto-submit" | "autosubmit" => {
-                    auto_submit = true;
+                "no-compose" | "--no-compose" => {
+                    no_compose = true;
                 }
                 _ => {
                     return Err(format!(
-                        "Unknown /listen option: '{token}'. Try `/listen --submit`."
+                        "Unknown /listen option: '{token}'. Try `/listen --no-compose`."
                     ));
                 }
             }
         }
 
-        Ok(auto_submit)
+        Ok(no_compose)
     }
 
-    fn start_voice_listen(&mut self, auto_submit: bool) {
+    fn start_voice_listen(&mut self, no_compose: bool) {
         let call_id = format!("voice-{}", rand::random::<u64>());
         self.pending_voice_input = Some(PendingVoiceInput {
             call_id: call_id.clone(),
-            auto_submit,
+            no_compose,
         });
         let args = json!({
             "message": "Listening",

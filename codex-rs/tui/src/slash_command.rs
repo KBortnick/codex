@@ -70,7 +70,7 @@ impl SlashCommand {
             SlashCommand::ElevateSandbox => "set up elevated agent sandbox",
             SlashCommand::Experimental => "toggle experimental features",
             SlashCommand::Mcp => "list configured MCP tools",
-            SlashCommand::Listen => "record voice input and insert transcript (add --submit to auto-send)",
+            SlashCommand::Listen => "record voice input (add --no-compose to auto-send)",
             SlashCommand::Logout => "log out of Codex",
             SlashCommand::Rollout => "print the rollout file path",
             SlashCommand::TestApproval => "test approval request",
