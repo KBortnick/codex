@@ -1936,15 +1936,23 @@ impl ChatComposer {
         let first_line = self.textarea.text().lines().next().unwrap_or("");
         if let Some((name, rest, _rest_offset)) = parse_slash_name(first_line)
             && rest.is_empty()
+            && let (resolved_name, default_args) = match name {
+                "l" => ("listen", None),
+                "lc" => ("listen", Some("--no-compose")),
+                _ => (name, None),
+            }
             && let Some(cmd) = slash_commands::find_builtin_command(
-                name,
+                resolved_name,
                 self.collaboration_modes_enabled,
                 self.personality_command_enabled,
                 self.windows_degraded_sandbox_active,
             )
         {
             self.textarea.set_text_clearing_elements("");
-            Some(InputResult::Command(cmd))
+            Some(match default_args {
+                Some(args) => InputResult::CommandWithArgs(cmd, args.to_string()),
+                None => InputResult::Command(cmd),
+            })
         } else {
             None
         }
@@ -1964,8 +1972,13 @@ impl ChatComposer {
             if let Some((name, rest, _rest_offset)) = parse_slash_name(&text)
                 && !rest.is_empty()
                 && !name.contains('/')
+                && let (resolved_name, arg_prefix) = match name {
+                    "l" => ("listen", None),
+                    "lc" => ("listen", Some("--no-compose")),
+                    _ => (name, None),
+                }
                 && let Some(cmd) = slash_commands::find_builtin_command(
-                    name,
+                    resolved_name,
                     self.collaboration_modes_enabled,
                     self.personality_command_enabled,
                     self.windows_degraded_sandbox_active,
@@ -1973,7 +1986,11 @@ impl ChatComposer {
                 && matches!(cmd, SlashCommand::Review | SlashCommand::Listen)
             {
                 self.textarea.set_text_clearing_elements("");
-                return Some(InputResult::CommandWithArgs(cmd, rest.to_string()));
+                let args = match arg_prefix {
+                    Some(prefix) => format!("{prefix} {rest}"),
+                    None => rest.to_string(),
+                };
+                return Some(InputResult::CommandWithArgs(cmd, args));
             }
         }
         None
@@ -4286,6 +4303,68 @@ mod tests {
             InputResult::None => panic!("expected Command result for '/init'"),
         }
         assert!(composer.textarea.is_empty(), "composer should be cleared");
+    }
+
+    #[test]
+    fn slash_l_dispatches_listen_command() {
+        use crossterm::event::KeyCode;
+        use crossterm::event::KeyEvent;
+        use crossterm::event::KeyModifiers;
+
+        let (tx, _rx) = unbounded_channel::<AppEvent>();
+        let sender = AppEventSender::new(tx);
+        let mut composer = ChatComposer::new(
+            true,
+            sender,
+            false,
+            "Ask Codex to do anything".to_string(),
+            false,
+        );
+
+        type_chars_humanlike(&mut composer, &['/', 'l']);
+
+        let (result, _needs_redraw) =
+            composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+        match result {
+            InputResult::Command(cmd) => {
+                assert_eq!(cmd.command(), "listen");
+            }
+            InputResult::CommandWithArgs(_, _) => {
+                panic!("expected command dispatch without args for '/l'")
+            }
+            other => panic!("unexpected result for '/l': {other:?}"),
+        }
+    }
+
+    #[test]
+    fn slash_lc_dispatches_listen_no_compose() {
+        use crossterm::event::KeyCode;
+        use crossterm::event::KeyEvent;
+        use crossterm::event::KeyModifiers;
+
+        let (tx, _rx) = unbounded_channel::<AppEvent>();
+        let sender = AppEventSender::new(tx);
+        let mut composer = ChatComposer::new(
+            true,
+            sender,
+            false,
+            "Ask Codex to do anything".to_string(),
+            false,
+        );
+
+        type_chars_humanlike(&mut composer, &['/', 'l', 'c']);
+
+        let (result, _needs_redraw) =
+            composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+        match result {
+            InputResult::CommandWithArgs(cmd, args) => {
+                assert_eq!(cmd.command(), "listen");
+                assert_eq!(args, "--no-compose");
+            }
+            other => panic!("unexpected result for '/lc': {other:?}"),
+        }
     }
 
     #[test]

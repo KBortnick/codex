@@ -29,6 +29,10 @@ pub(crate) fn find_builtin_command(
     personality_command_enabled: bool,
     allow_elevate_sandbox: bool,
 ) -> Option<SlashCommand> {
+    let name = match name {
+        "l" | "lc" => "listen",
+        _ => name,
+    };
     builtins_for_input(
         collaboration_modes_enabled,
         personality_command_enabled,
