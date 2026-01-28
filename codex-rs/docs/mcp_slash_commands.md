@@ -29,7 +29,10 @@ In `tui/src/chatwidget.rs`, add a `SlashCommand::<YourCmd>` match arm in
 Example (voice listen):
 ```
 let call_id = format!("voice-{}", rand::random::<u64>());
-self.pending_voice_input_call_id = Some(call_id.clone());
+self.pending_voice_input = Some(PendingVoiceInput {
+    call_id: call_id.clone(),
+    auto_submit: false,
+});
 let args = json!({
     "message": "Listening",
     "wait_for_response": true,
@@ -74,3 +77,5 @@ Voice transcript extraction lives in:
 - MCP results are rendered in the history automatically; composer insertion is optional.
 - If the MCP tool returns JSON in `structuredContent`, prefer that over text.
 - Keep message strings short; the tool call itself appears in history output.
+- If you want `/listen` to auto-submit, parse `--submit` from the slash command
+  args and trigger a normal user submission when the transcript arrives.

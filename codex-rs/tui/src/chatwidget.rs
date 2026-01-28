@@ -462,8 +462,8 @@ pub(crate) struct ChatWidget {
     /// bottom pane is treated as "running" while this is populated, even if no agent turn is
     /// currently executing.
     mcp_startup_status: Option<HashMap<String, McpStartupStatus>>,
-    /// Pending call id for a voice-listen MCP invocation.
-    pending_voice_input_call_id: Option<String>,
+    /// Pending state for a voice-listen MCP invocation.
+    pending_voice_input: Option<PendingVoiceInput>,
     // Queue of interruptive UI events deferred during an active write cycle
     interrupts: InterruptManager,
     // Accumulates the current reasoning block text to extract a header
@@ -553,6 +553,12 @@ pub(crate) struct UserMessage {
     text: String,
     local_images: Vec<LocalImageAttachment>,
     text_elements: Vec<TextElement>,
+}
+
+#[derive(Clone, Debug)]
+struct PendingVoiceInput {
+    call_id: String,
+    auto_submit: bool,
 }
 
 impl From<String> for UserMessage {
@@ -1920,15 +1926,14 @@ impl ChatWidget {
             result,
         } = ev;
 
-        let transcript = if self
-            .pending_voice_input_call_id
-            .as_deref()
-            .is_some_and(|pending| pending == call_id)
+        let (transcript, auto_submit) = if let Some(pending) = &self.pending_voice_input
+            && pending.call_id == call_id
         {
-            self.pending_voice_input_call_id = None;
-            Self::extract_voice_transcript(&result)
+            let auto_submit = pending.auto_submit;
+            self.pending_voice_input = None;
+            (Self::extract_voice_transcript(&result), auto_submit)
         } else {
-            None
+            (None, false)
         };
 
         let extra_cell = match self
@@ -1962,6 +1967,15 @@ impl ChatWidget {
                 format!("{existing}\n{text}")
             };
             self.apply_external_edit(combined);
+            if auto_submit {
+                let user_message = UserMessage {
+                    text: self.bottom_pane.composer_text(),
+                    text_elements: self.bottom_pane.composer_text_elements(),
+                    local_images: self.bottom_pane.composer_local_images(),
+                };
+                self.set_composer_text(String::new(), Vec::new(), Vec::new());
+                self.queue_user_message(user_message);
+            }
         }
         // Mark that actual work was done (MCP tool call)
         self.had_work_activity = true;
@@ -2114,7 +2128,7 @@ impl ChatWidget {
             unified_exec_processes: Vec::new(),
             agent_turn_running: false,
             mcp_startup_status: None,
-            pending_voice_input_call_id: None,
+            pending_voice_input: None,
             interrupts: InterruptManager::new(),
             reasoning_buffer: String::new(),
             full_reasoning_buffer: String::new(),
@@ -2248,7 +2262,7 @@ impl ChatWidget {
             unified_exec_processes: Vec::new(),
             agent_turn_running: false,
             mcp_startup_status: None,
-            pending_voice_input_call_id: None,
+            pending_voice_input: None,
             interrupts: InterruptManager::new(),
             reasoning_buffer: String::new(),
             full_reasoning_buffer: String::new(),
@@ -2375,7 +2389,7 @@ impl ChatWidget {
             unified_exec_processes: Vec::new(),
             agent_turn_running: false,
             mcp_startup_status: None,
-            pending_voice_input_call_id: None,
+            pending_voice_input: None,
             interrupts: InterruptManager::new(),
             reasoning_buffer: String::new(),
             full_reasoning_buffer: String::new(),
@@ -2765,20 +2779,7 @@ impl ChatWidget {
                 self.add_mcp_output();
             }
             SlashCommand::Listen => {
-                let call_id = format!("voice-{}", rand::random::<u64>());
-                self.pending_voice_input_call_id = Some(call_id.clone());
-                let args = json!({
-                    "message": "Listening",
-                    "wait_for_response": true,
-                    "listen_duration_min": 2,
-                    "listen_duration_max": 60
-                });
-                self.submit_op(Op::CallMcpTool {
-                    call_id,
-                    server: "voicemode".to_string(),
-                    tool: "converse".to_string(),
-                    arguments: Some(args),
-                });
+                self.start_voice_listen(false);
             }
             SlashCommand::Rollout => {
                 if let Some(path) = self.rollout_path() {
@@ -2860,8 +2861,57 @@ impl ChatWidget {
                     },
                 });
             }
+            SlashCommand::Listen => match Self::parse_listen_args(trimmed) {
+                Ok(auto_submit) => self.start_voice_listen(auto_submit),
+                Err(message) => {
+                    self.add_to_history(history_cell::new_error_event(message));
+                    self.request_redraw();
+                }
+            },
             _ => self.dispatch_command(cmd),
         }
+    }
+
+    fn parse_listen_args(args: &str) -> Result<bool, String> {
+        if args.trim().is_empty() {
+            return Ok(false);
+        }
+
+        let mut auto_submit = false;
+        for token in args.split_whitespace() {
+            match token {
+                "submit" | "--submit" | "auto-submit" | "--auto-submit" | "autosubmit" => {
+                    auto_submit = true;
+                }
+                _ => {
+                    return Err(format!(
+                        "Unknown /listen option: '{token}'. Try `/listen --submit`."
+                    ));
+                }
+            }
+        }
+
+        Ok(auto_submit)
+    }
+
+    fn start_voice_listen(&mut self, auto_submit: bool) {
+        let call_id = format!("voice-{}", rand::random::<u64>());
+        self.pending_voice_input = Some(PendingVoiceInput {
+            call_id: call_id.clone(),
+            auto_submit,
+        });
+        let args = json!({
+            "message": "Listening",
+            "wait_for_response": true,
+            "listen_duration_min": 2,
+            "listen_duration_max": 60
+        });
+        self.submit_op(Op::CallMcpTool {
+            call_id,
+            server: "voicemode".to_string(),
+            tool: "converse".to_string(),
+            arguments: Some(args),
+        });
     }
 
     pub(crate) fn handle_paste(&mut self, text: String) {
