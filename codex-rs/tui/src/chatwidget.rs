@@ -110,6 +110,7 @@ use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyEventKind;
 use crossterm::event::KeyModifiers;
+use mcp_types::ContentBlock;
 use rand::Rng;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -118,6 +119,7 @@ use ratatui::style::Modifier;
 use ratatui::style::Style;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
+use serde_json::json;
 use ratatui::widgets::Paragraph;
 use ratatui::widgets::Wrap;
 use tokio::sync::mpsc::UnboundedSender;
@@ -460,6 +462,8 @@ pub(crate) struct ChatWidget {
     /// bottom pane is treated as "running" while this is populated, even if no agent turn is
     /// currently executing.
     mcp_startup_status: Option<HashMap<String, McpStartupStatus>>,
+    /// Pending call id for a voice-listen MCP invocation.
+    pending_voice_input_call_id: Option<String>,
     // Queue of interruptive UI events deferred during an active write cycle
     interrupts: InterruptManager,
     // Accumulates the current reasoning block text to extract a header
@@ -1916,6 +1920,17 @@ impl ChatWidget {
             result,
         } = ev;
 
+        let transcript = if self
+            .pending_voice_input_call_id
+            .as_deref()
+            .is_some_and(|pending| pending == call_id)
+        {
+            self.pending_voice_input_call_id = None;
+            Self::extract_voice_transcript(&result)
+        } else {
+            None
+        };
+
         let extra_cell = match self
             .active_cell
             .as_mut()
@@ -1939,8 +1954,79 @@ impl ChatWidget {
         if let Some(extra) = extra_cell {
             self.add_boxed_history(extra);
         }
+        if let Some(text) = transcript {
+            let existing = self.bottom_pane.composer_text();
+            let combined = if existing.trim().is_empty() {
+                text
+            } else {
+                format!("{existing}\n{text}")
+            };
+            self.apply_external_edit(combined);
+        }
         // Mark that actual work was done (MCP tool call)
         self.had_work_activity = true;
+    }
+
+    fn extract_voice_transcript(
+        result: &Result<mcp_types::CallToolResult, String>,
+    ) -> Option<String> {
+        let Ok(call_result) = result else {
+            return None;
+        };
+
+        if let Some(structured) = &call_result.structured_content {
+            if let Some(text) = structured.get("text").and_then(|value| value.as_str()) {
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_string());
+                }
+            }
+            if let Some(text) = structured
+                .get("transcription")
+                .and_then(|value| value.as_str())
+            {
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_string());
+                }
+            }
+            if let Some(text) = structured.get("response").and_then(|value| value.as_str()) {
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_string());
+                }
+            }
+        }
+
+        let mut blocks = Vec::new();
+        for block in &call_result.content {
+            if let ContentBlock::TextContent(text) = block {
+                blocks.push(text.text.clone());
+            }
+        }
+
+        let combined = blocks.join("\n");
+        let combined = combined.trim();
+        if combined.is_empty() {
+            return None;
+        }
+
+        if let Some(idx) = combined.find("Voice response:") {
+            let after = combined[idx + "Voice response:".len()..].trim();
+            let after = after
+                .split(" (STT:")
+                .next()
+                .unwrap_or(after)
+                .split(" | ")
+                .next()
+                .unwrap_or(after)
+                .trim();
+            if !after.is_empty() {
+                return Some(after.to_string());
+            }
+        }
+
+        Some(combined.to_string())
     }
 
     pub(crate) fn new(common: ChatWidgetInit, thread_manager: Arc<ThreadManager>) -> Self {
@@ -2028,6 +2114,7 @@ impl ChatWidget {
             unified_exec_processes: Vec::new(),
             agent_turn_running: false,
             mcp_startup_status: None,
+            pending_voice_input_call_id: None,
             interrupts: InterruptManager::new(),
             reasoning_buffer: String::new(),
             full_reasoning_buffer: String::new(),
@@ -2161,6 +2248,7 @@ impl ChatWidget {
             unified_exec_processes: Vec::new(),
             agent_turn_running: false,
             mcp_startup_status: None,
+            pending_voice_input_call_id: None,
             interrupts: InterruptManager::new(),
             reasoning_buffer: String::new(),
             full_reasoning_buffer: String::new(),
@@ -2287,6 +2375,7 @@ impl ChatWidget {
             unified_exec_processes: Vec::new(),
             agent_turn_running: false,
             mcp_startup_status: None,
+            pending_voice_input_call_id: None,
             interrupts: InterruptManager::new(),
             reasoning_buffer: String::new(),
             full_reasoning_buffer: String::new(),
@@ -2674,6 +2763,22 @@ impl ChatWidget {
             }
             SlashCommand::Mcp => {
                 self.add_mcp_output();
+            }
+            SlashCommand::Listen => {
+                let call_id = format!("voice-{}", rand::random::<u64>());
+                self.pending_voice_input_call_id = Some(call_id.clone());
+                let args = json!({
+                    "message": "Listening",
+                    "wait_for_response": true,
+                    "listen_duration_min": 2,
+                    "listen_duration_max": 60
+                });
+                self.submit_op(Op::CallMcpTool {
+                    call_id,
+                    server: "voicemode".to_string(),
+                    tool: "converse".to_string(),
+                    arguments: Some(args),
+                });
             }
             SlashCommand::Rollout => {
                 if let Some(path) = self.rollout_path() {

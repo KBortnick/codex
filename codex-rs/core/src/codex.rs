@@ -2302,6 +2302,23 @@ async fn submission_loop(sess: Arc<Session>, config: Arc<Config>, rx_sub: Receiv
             Op::ListMcpTools => {
                 handlers::list_mcp_tools(&sess, &config, sub.id.clone()).await;
             }
+            Op::CallMcpTool {
+                call_id,
+                server,
+                tool,
+                arguments,
+            } => {
+                handlers::call_mcp_tool(
+                    &sess,
+                    sub.id.clone(),
+                    call_id,
+                    server,
+                    tool,
+                    arguments,
+                    &mut previous_context,
+                )
+                .await;
+            }
             Op::RefreshMcpServers { config } => {
                 handlers::refresh_mcp_servers(&sess, config).await;
             }
@@ -2555,6 +2572,31 @@ mod handlers {
             Arc::clone(&turn_context),
             Vec::new(),
             UserShellCommandTask::new(command),
+        )
+        .await;
+        *previous_context = Some(turn_context);
+    }
+
+    pub async fn call_mcp_tool(
+        sess: &Arc<Session>,
+        sub_id: String,
+        call_id: String,
+        server: String,
+        tool: String,
+        arguments: Option<serde_json::Value>,
+        previous_context: &mut Option<Arc<TurnContext>>,
+    ) {
+        let turn_context = sess.new_default_turn_with_sub_id(sub_id).await;
+        let args = arguments
+            .map(|value| value.to_string())
+            .unwrap_or_default();
+        let _ = crate::mcp_tool_call::handle_mcp_tool_call(
+            sess,
+            &turn_context,
+            call_id,
+            server,
+            tool,
+            args,
         )
         .await;
         *previous_context = Some(turn_context);

@@ -248,6 +248,19 @@ pub enum Op {
     /// Reply is delivered via `EventMsg::McpListToolsResponse`.
     ListMcpTools,
 
+    /// Directly invoke an MCP tool (UI-triggered).
+    CallMcpTool {
+        /// Call id used to correlate MCP begin/end events in the UI.
+        call_id: String,
+        /// MCP server name (e.g. "voicemode").
+        server: String,
+        /// MCP tool name (e.g. "converse").
+        tool: String,
+        /// JSON arguments for the tool call.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        arguments: Option<Value>,
+    },
+
     /// Request MCP servers to reinitialize and refresh cached tool lists.
     RefreshMcpServers { config: McpServerRefreshConfig },
 
