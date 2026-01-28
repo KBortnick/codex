@@ -79,3 +79,4 @@ Voice transcript extraction lives in:
 - Keep message strings short; the tool call itself appears in history output.
 - If you want `/listen` to auto-submit without touching the composer, parse
   `--no-compose` and send the transcript straight as a user message.
+- Support `--min`/`--max` options to tune the listen duration (seconds).

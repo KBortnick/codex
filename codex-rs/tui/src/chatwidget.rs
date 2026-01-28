@@ -561,6 +561,23 @@ struct PendingVoiceInput {
     no_compose: bool,
 }
 
+#[derive(Clone, Debug)]
+struct ListenOptions {
+    no_compose: bool,
+    listen_duration_min: i64,
+    listen_duration_max: i64,
+}
+
+impl Default for ListenOptions {
+    fn default() -> Self {
+        Self {
+            no_compose: false,
+            listen_duration_min: 2,
+            listen_duration_max: 60,
+        }
+    }
+}
+
 impl From<String> for UserMessage {
     fn from(text: String) -> Self {
         Self {
@@ -2774,7 +2791,7 @@ impl ChatWidget {
                 self.add_mcp_output();
             }
             SlashCommand::Listen => {
-                self.start_voice_listen(false);
+                self.start_voice_listen(ListenOptions::default());
             }
             SlashCommand::Rollout => {
                 if let Some(path) = self.rollout_path() {
@@ -2857,7 +2874,7 @@ impl ChatWidget {
                 });
             }
             SlashCommand::Listen => match Self::parse_listen_args(trimmed) {
-                Ok(no_compose) => self.start_voice_listen(no_compose),
+                Ok(options) => self.start_voice_listen(options),
                 Err(message) => {
                     self.add_to_history(history_cell::new_error_event(message));
                     self.request_redraw();
@@ -2867,16 +2884,33 @@ impl ChatWidget {
         }
     }
 
-    fn parse_listen_args(args: &str) -> Result<bool, String> {
+    fn parse_listen_args(args: &str) -> Result<ListenOptions, String> {
         if args.trim().is_empty() {
-            return Ok(false);
+            return Ok(ListenOptions::default());
         }
 
-        let mut no_compose = false;
-        for token in args.split_whitespace() {
+        let mut options = ListenOptions::default();
+        let mut iter = args.split_whitespace();
+        while let Some(token) = iter.next() {
             match token {
                 "no-compose" | "--no-compose" => {
-                    no_compose = true;
+                    options.no_compose = true;
+                }
+                "--min" | "--min-seconds" => {
+                    let value = iter
+                        .next()
+                        .ok_or_else(|| "Missing value for /listen --min".to_string())?;
+                    options.listen_duration_min = value.parse::<i64>().map_err(|_| {
+                        format!("Invalid /listen --min value: '{value}'")
+                    })?;
+                }
+                "--max" | "--max-seconds" => {
+                    let value = iter
+                        .next()
+                        .ok_or_else(|| "Missing value for /listen --max".to_string())?;
+                    options.listen_duration_max = value.parse::<i64>().map_err(|_| {
+                        format!("Invalid /listen --max value: '{value}'")
+                    })?;
                 }
                 _ => {
                     return Err(format!(
@@ -2886,20 +2920,30 @@ impl ChatWidget {
             }
         }
 
-        Ok(no_compose)
+        if options.listen_duration_min <= 0 {
+            return Err("/listen --min must be greater than 0".to_string());
+        }
+        if options.listen_duration_max <= 0 {
+            return Err("/listen --max must be greater than 0".to_string());
+        }
+        if options.listen_duration_max < options.listen_duration_min {
+            return Err("/listen --max must be >= /listen --min".to_string());
+        }
+
+        Ok(options)
     }
 
-    fn start_voice_listen(&mut self, no_compose: bool) {
+    fn start_voice_listen(&mut self, options: ListenOptions) {
         let call_id = format!("voice-{}", rand::random::<u64>());
         self.pending_voice_input = Some(PendingVoiceInput {
             call_id: call_id.clone(),
-            no_compose,
+            no_compose: options.no_compose,
         });
         let args = json!({
             "message": "Listening",
             "wait_for_response": true,
-            "listen_duration_min": 2,
-            "listen_duration_max": 60
+            "listen_duration_min": options.listen_duration_min,
+            "listen_duration_max": options.listen_duration_max
         });
         self.submit_op(Op::CallMcpTool {
             call_id,

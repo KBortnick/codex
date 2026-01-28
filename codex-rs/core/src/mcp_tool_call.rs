@@ -48,6 +48,14 @@ pub(crate) async fn handle_mcp_tool_call(
         arguments: arguments_value.clone(),
     };
 
+    if server == "voicemode" && tool_name == "converse" {
+        tracing::info!(
+            call_id = %call_id,
+            args = ?arguments_value,
+            "mcp voicemode.converse arguments"
+        );
+    }
+
     let tool_call_begin_event = EventMsg::McpToolCallBegin(McpToolCallBeginEvent {
         call_id: call_id.clone(),
         invocation: invocation.clone(),
