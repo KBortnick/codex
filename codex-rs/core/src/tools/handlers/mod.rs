@@ -1,6 +1,7 @@
 pub mod apply_patch;
 pub(crate) mod collab;
 mod dynamic;
+mod exit;
 mod grep_files;
 mod list_dir;
 mod mcp;
@@ -20,6 +21,7 @@ use crate::function_tool::FunctionCallError;
 pub use apply_patch::ApplyPatchHandler;
 pub use collab::CollabHandler;
 pub use dynamic::DynamicToolHandler;
+pub use exit::ExitHandler;
 pub use grep_files::GrepFilesHandler;
 pub use list_dir::ListDirHandler;
 pub use mcp::McpHandler;

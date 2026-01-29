@@ -638,6 +638,29 @@ fn create_request_user_input_tool() -> ToolSpec {
     })
 }
 
+fn create_exit_codex_tool() -> ToolSpec {
+    let mut properties = BTreeMap::new();
+    properties.insert(
+        "mode".to_string(),
+        JsonSchema::String {
+            description: Some("Exit mode (only \"shutdown\" is supported).".to_string()),
+        },
+    );
+
+    ToolSpec::Function(ResponsesApiTool {
+        name: "exit_codex".to_string(),
+        description:
+            "Request Codex to exit the current session. Use only when the user explicitly asks to quit."
+                .to_string(),
+        strict: false,
+        parameters: JsonSchema::Object {
+            properties,
+            required: None,
+            additional_properties: Some(false.into()),
+        },
+    })
+}
+
 fn create_close_agent_tool() -> ToolSpec {
     let mut properties = BTreeMap::new();
     properties.insert(
@@ -1263,6 +1286,7 @@ pub(crate) fn build_specs(
     use crate::tools::handlers::ApplyPatchHandler;
     use crate::tools::handlers::CollabHandler;
     use crate::tools::handlers::DynamicToolHandler;
+    use crate::tools::handlers::ExitHandler;
     use crate::tools::handlers::GrepFilesHandler;
     use crate::tools::handlers::ListDirHandler;
     use crate::tools::handlers::McpHandler;
@@ -1284,6 +1308,7 @@ pub(crate) fn build_specs(
     let plan_handler = Arc::new(PlanHandler);
     let apply_patch_handler = Arc::new(ApplyPatchHandler);
     let dynamic_tool_handler = Arc::new(DynamicToolHandler);
+    let exit_handler = Arc::new(ExitHandler);
     let view_image_handler = Arc::new(ViewImageHandler);
     let mcp_handler = Arc::new(McpHandler);
     let mcp_resource_handler = Arc::new(McpResourceHandler);
@@ -1328,6 +1353,9 @@ pub(crate) fn build_specs(
 
     builder.push_spec(PLAN_TOOL.clone());
     builder.register_handler("update_plan", plan_handler);
+
+    builder.push_spec(create_exit_codex_tool());
+    builder.register_handler("exit_codex", exit_handler);
 
     if config.collaboration_modes_tools {
         builder.push_spec(create_request_user_input_tool());
