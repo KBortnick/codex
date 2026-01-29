@@ -5,7 +5,6 @@ use crate::tools::context::ToolPayload;
 use crate::tools::registry::ToolHandler;
 use crate::tools::registry::ToolKind;
 use async_trait::async_trait;
-use codex_protocol::protocol::Op;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -47,7 +46,9 @@ impl ToolHandler for ExitHandler {
         }
 
         session
-            .submit(Op::Shutdown)
+            .services
+            .agent_control
+            .shutdown_agent(session.conversation_id)
             .await
             .map_err(|err| {
                 FunctionCallError::RespondToModel(format!(
